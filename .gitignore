@@ -21,3 +21,7 @@ build
 # Node.js
 node_modules/
 package-lock.json
+# Editor swap/backup files (vim, emacs)
+[._]*.s[a-v][a-z]
+[._]*.sw[a-p]
+*~
