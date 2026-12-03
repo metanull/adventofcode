@@ -18,26 +18,29 @@ $corners = fn(int $row, int $col, int $a, int $b): array => [
 const DIRS4 = [[0, -1], [1, 0], [0, 1], [-1, 0]];                         // N E S W
 const DIRS8 = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]];
 
-$answer = 0;
+$trees = [];
+$isTree = [];
 for($row = 0; $row < $H; $row++) {
 	for($col = 0; $col < $W; $col++) {
-		if($cellvalue($row,$col) != '#') {
+		if($cellvalue($row,$col) == '#') {
+			$trees[] = [$row, $col];
+			$isTree["$row,$col"] = true;
+		}
+	}
+}
+
+$answer = 0;
+foreach($trees as [$row, $col]) {
+	foreach($trees as [$r, $c]) {
+		$a = $c - $col;
+		$b = $r - $row;
+		// a >= 1, b >= 0: one vector per square, so each square is counted once
+		if($a < 1 || $b < 0) {
 			continue;
 		}
-		// a >= 1, b >= 0: one vector per square, so each square is counted once
-		for($a = 1; $col + $a < $W && $row + $a < $H; $a ++) {
-			for($b = 0; $b <= $col && $row + $a + $b < $H; $b ++) {
-				$square = true;
-				foreach($corners($row, $col, $a, $b) as [$r, $c]) {
-					if($cellvalue($r, $c) != '#') {
-						$square = false;
-						break;
-					}
-				}
-				if($square) {
-					$answer ++;
-				}
-			}
+		[, , [$r2, $c2], [$r3, $c3]] = $corners($row, $col, $a, $b);
+		if(isset($isTree["$r2,$c2"], $isTree["$r3,$c3"])) {
+			$answer ++;
 		}
 	}
 }
