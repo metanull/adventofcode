@@ -17,8 +17,8 @@ const DIRS8 = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, 
 // var_dump($grid);
 
 $answer = 0;
-for($row = 0; $row < $W; $row++) {
-	for($col = 0; $col < $H; $col++) {
+for($row = 0; $row < $H; $row++) {
+	for($col = 0; $col < $W; $col++) {
 		// echo "($row:$col) = {$cellvalue($row,$col)}", PHP_EOL;
 		if($cellvalue($row,$col) != '#') {
 			continue;
