@@ -62,3 +62,7 @@ This automatically creates:
 - Empty input file (`Input/DayX.txt`)
 
 The generator will refuse to overwrite existing non-empty directories.
+
+## Linux / Docker runner
+
+See [tools/README.md](tools/README.md).
