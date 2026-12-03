@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+# aoc - Advent of Code helper: throwaway Docker containers for Node, PHP and C++.
+#
+#   aoc new   DAY [js|php|cpp]          create YEAR/DayN/DayN.{1,2}.<ext> + sample-input.txt
+#   aoc get   DAY                       download YEAR/Input/DayN.txt (once; never overwrites)
+#   aoc run   DAY PART [s|i|FILE] [ext] run a solution, input on stdin (default i = real input)
+#   aoc watch DAY PART [s|i|FILE] [ext] rerun on every save of the solution or the input
+#   aoc open  DAY                       print the puzzle URL
+#   aoc down                            stop the language containers (they also stop after 4 h)
+#
+# Environment:
+#   AOC_YEAR   year to work on (default: current year)
+#   AOC_REPO   repository (default: the repo this script lives in)
+#   AOC_DEBUG  1 = C++ built with -g -fsanitize=address,undefined instead of -O2
+#
+# Session cookie: ~/.config/aoc/session (chmod 600). Never copied into the repo or a container.
+# Install: ln -s "$PWD/tools/aoc" ~/.local/bin/aoc   (Linux/WSL; needs Docker)
+set -euo pipefail
+
+HERE=$(dirname "$(readlink -f "$0")")
+REPO=${AOC_REPO:-$(dirname "$HERE")}
+YEAR=${AOC_YEAR:-$(date +%Y)}
+CONF=$HOME/.config/aoc
+TPL=$HERE/templates
+CACHE_ROOT=$HOME/.cache/aoc
+CACHE=$CACHE_ROOT/$YEAR
+IMG_js=node:24-slim
+IMG_php=php:8.5-cli
+IMG_cpp=gcc:15
+
+die() { echo "aoc: $*" >&2; exit 1; }
+usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+
+day_num() { [[ ${1:-} =~ ^[0-9]+$ ]] && (( 10#$1 >= 1 && 10#$1 <= 25 )) || die "day must be 1..25, got '${1:-}'"; echo $((10#$1)); }
+
+# Find the solution file for DAY/PART; optional extension to pick when several exist.
+find_src() {
+  local d=$1 p=$2 want=${3:-} dir=$REPO/$YEAR/Day$1 found=()
+  for e in js php cpp; do
+    [[ -n $want && $e != "$want" ]] && continue
+    [[ -f $dir/Day$d.$p.$e ]] && found+=("$dir/Day$d.$p.$e")
+  done
+  (( ${#found[@]} == 0 )) && die "no Day$d.$p.{js,php,cpp} in $dir (try: aoc new $d)"
+  (( ${#found[@]} > 1 )) && die "several solutions for $d.$p, add js, php or cpp as last argument"
+  echo "${found[0]}"
+}
+
+# s = sample, i = real input, anything else = a file path.
+pick_input() {
+  local d=$1 sel=${2:-i}
+  case $sel in
+    s|sample) echo "$REPO/$YEAR/Day$d/sample-input.txt" ;;
+    i|input)  echo "$REPO/$YEAR/Input/Day$d.txt" ;;
+    *)        readlink -f "$sel" ;;
+  esac
+}
+
+# One long-lived throwaway container per language: starting one costs ~2 s, exec into it ~0.1 s.
+# Started on first use with --rm, no network, your uid; it removes itself after 4 h or on `aoc down`.
+docker_run() {  # image workdir-inside-repo cmd...
+  local img=$1 wd=$2; shift 2
+  local box; box=aoc-${img%%:*}-$(printf %s "$REPO" | md5sum | cut -c1-6)
+  if [[ -z $(docker ps -q -f "name=^${box}$") ]]; then
+    mkdir -p "$CACHE_ROOT"
+    docker run -d --rm --name "$box" --label aoc=1 --network none -u "$(id -u):$(id -g)" -e HOME=/tmp \
+      -v "$REPO":/w -v "$CACHE_ROOT":/cache "$img" sleep 4h >/dev/null
+  fi
+  docker exec -i -w "/w/$wd" "$box" "$@"
+}
+
+run_once() {
+  local d=$1 p=$2 src=$3 in=$4
+  [[ -f $in ]] || die "input not found: $in$([[ $in == */Input/* ]] && echo " (aoc get $d)")"
+  [[ -s $in ]] || echo "aoc: warning, $in is empty" >&2
+  local ext=${src##*.} name; name=$(basename "$src")
+  local wd=$YEAR/Day$d
+  mkdir -p "$CACHE"
+  echo "== $YEAR day $d part $p ($ext) < ${in#"$REPO"/}" >&2
+  local t0 rc=0; t0=$(date +%s%N)
+  case $ext in
+    js)  docker_run "$IMG_js" "$wd" node "$name" < "$in" ;;
+    php) docker_run "$IMG_php" "$wd" php -d memory_limit=-1 -d error_reporting=E_ALL "$name" < "$in" ;;
+    cpp)
+      local bin=Day$d.$p flags="-O2"
+      [[ ${AOC_DEBUG:-0} == 1 ]] && { bin+=.dbg; flags="-g -O1 -fsanitize=address,undefined"; }
+      if [[ ! -x $CACHE/$bin || $src -nt $CACHE/$bin ]]; then
+        echo "== compiling ($flags)" >&2
+        docker_run "$IMG_cpp" "$wd" g++ -std=c++23 $flags -Wall -Wextra -o "/cache/$YEAR/$bin" "$name" </dev/null || return 1
+        t0=$(date +%s%N)
+      fi
+      docker_run "$IMG_cpp" "$wd" "/cache/$YEAR/$bin" < "$in" ;;
+  esac || rc=$?
+  echo "== $(( ($(date +%s%N) - t0) / 1000000 )) ms" >&2
+  return $rc
+}
+
+cmd=${1:-}; shift || true
+case $cmd in
+  new)
+    d=$(day_num "${1:-}"); ext=${2:-js}
+    [[ -f $TPL/template.$ext ]] || die "no template for '$ext' in $TPL"
+    dir=$REPO/$YEAR/Day$d
+    mkdir -p "$dir" "$REPO/$YEAR/Input"
+    for p in 1 2; do
+      f=$dir/Day$d.$p.$ext
+      if [[ -e $f ]]; then echo "exists, kept: ${f#"$REPO"/}"; continue; fi
+      sed -e "s/{{YEAR}}/$YEAR/g" -e "s/{{DAY}}/$d/g" -e "s/{{PART}}/$p/g" "$TPL/template.$ext" > "$f"
+      echo "created: ${f#"$REPO"/}"
+    done
+    [[ -e $dir/sample-input.txt ]] || { : > "$dir/sample-input.txt"; echo "created: ${dir#"$REPO"/}/sample-input.txt (paste the example here)"; }
+    echo "puzzle: https://adventofcode.com/$YEAR/day/$d"
+    ;;
+  get)
+    d=$(day_num "${1:-}")
+    out=$REPO/$YEAR/Input/Day$d.txt
+    [[ -s $out ]] && { echo "already there: ${out#"$REPO"/}"; exit 0; }
+    [[ -r $CONF/session ]] || die "no session cookie in $CONF/session"
+    mkdir -p "$(dirname "$out")"
+    tmp=$(mktemp "$out.XXXX")
+    code=$(curl -sS -o "$tmp" -w '%{http_code}' \
+             -b "session=$(tr -d '[:space:]' < "$CONF/session")" \
+             "https://adventofcode.com/$YEAR/day/$d/input") || { rm -f "$tmp"; die "curl failed"; }
+    if [[ $code != 200 ]]; then
+      echo "aoc: HTTP $code: $(head -c 200 "$tmp")" >&2; rm -f "$tmp"
+      [[ $code == 400 || $code == 500 ]] && echo "aoc: the session cookie has probably expired; copy a new one into $CONF/session" >&2
+      [[ $code == 404 ]] && echo "aoc: puzzle not unlocked yet (06:00 CET)" >&2
+      exit 1
+    fi
+    mv "$tmp" "$out"
+    echo "saved: ${out#"$REPO"/} ($(wc -l < "$out") lines)"
+    ;;
+  run)
+    d=$(day_num "${1:-}"); p=${2:?part (1 or 2)}
+    src=$(find_src "$d" "$p" "${4:-}")
+    run_once "$d" "$p" "$src" "$(pick_input "$d" "${3:-i}")"
+    ;;
+  watch)
+    d=$(day_num "${1:-}"); p=${2:?part (1 or 2)}
+    src=$(find_src "$d" "$p" "${4:-}"); in=$(pick_input "$d" "${3:-i}")
+    last=""
+    echo "aoc: watching ${src#"$REPO"/} and ${in#"$REPO"/}, Ctrl-C to stop" >&2
+    while :; do
+      now=$(stat -c %Y "$src" "$in" 2>/dev/null | tr '\n' ' ')
+      if [[ $now != "$last" ]]; then
+        last=$now; clear
+        run_once "$d" "$p" "$src" "$in" || echo "== exit code $?" >&2
+      fi
+      sleep 0.5
+    done
+    ;;
+  open) d=$(day_num "${1:-}"); echo "https://adventofcode.com/$YEAR/day/$d" ;;
+  down)
+    ids=$(docker ps -q -f label=aoc=1)
+    [[ -n $ids ]] && docker stop -t 0 $ids >/dev/null
+    echo "aoc: stopped $(wc -w <<< "$ids") container(s)" ;;
+  -h|--help|help|"") usage ;;
+  *) echo "aoc: unknown command '$cmd'" >&2; usage 1 ;;
+esac
