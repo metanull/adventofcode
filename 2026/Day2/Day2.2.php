@@ -13,11 +13,27 @@ $inside = fn(int $x, int $y): bool => $x >= 0 && $y >= 0 && $x < $W && $y < $H;
 const DIRS4 = [[0, -1], [1, 0], [0, 1], [-1, 0]];                         // N E S W
 const DIRS8 = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]];
 
-$answer = 0;
 
-foreach ($lines as $line) {
-    $n = $ints($line);
-    $answer += count($n);
+$program = $lines[0];
+$cnt = array_fill(0, 6, 0);
+foreach (count_chars($program, 1) as $ch => $n) {  // get individual colors and frequency
+	$cnt[strpos('roygbv', chr($ch))] = $n;     // remap the array keys, replacing the value by their position in the sequence roygbv (to get the distance)
 }
 
-echo $answer, PHP_EOL;
+$pos = 0;
+$distance = 0;
+while (true) {
+    $distance += 6 * $cnt[$pos];               // same colour: 6 each, position unchanged
+    $cnt[$pos] = 0;
+    for ($d = 1; $d <= 5 && $cnt[($pos - $d + 6) % 6] === 0; $d++) {
+	    // no-op; the loop just updates $d
+    }
+    if ($d > 5) {
+	    break;                             // nothing left
+    }
+    $pos = ($pos - $d + 6) % 6;                // the colour d steps behind costs 6-d
+    $distance += 6 - $d;
+    $cnt[$pos]--;
+}
+echo $distance, PHP_EOL;
+
