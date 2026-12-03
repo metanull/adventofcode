@@ -63,21 +63,6 @@ This automatically creates:
 
 The generator will refuse to overwrite existing non-empty directories.
 
-## Quick runner (`tools/aoc`, Linux/WSL + Docker)
+## Linux / Docker runner
 
-`tools/aoc` runs solutions in throwaway Docker containers (Node 24, PHP 8.5, g++ 15), no local toolchain needed.
-Solutions read their input on stdin; starter files are in `tools/templates/`.
-
-```bash
-ln -s "$PWD/tools/aoc" ~/.local/bin/aoc   # once
-
-aoc new 3 [js|php|cpp]   # 2026/Day3/Day3.{1,2}.<ext> + sample-input.txt
-aoc get 3                # download your input to 2026/Input/Day3.txt (git-ignored)
-aoc run 3 1 s            # part 1 on the sample   (aoc run 3 1 = real input)
-aoc watch 3 1 s          # rerun on every save
-AOC_DEBUG=1 aoc run 3 1  # C++ with address/undefined-behaviour sanitizers
-aoc down                 # stop the containers
-```
-
-`aoc get` needs the `session` cookie of a logged-in browser session on adventofcode.com,
-saved in `~/.config/aoc/session` (chmod 600). It is never stored in the repository.
+See [tools/README.md](tools/README.md).
